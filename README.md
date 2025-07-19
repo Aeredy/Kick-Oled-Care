@@ -1,4 +1,4 @@
-# Kick Layout Swapper Firefox Addon
+# Kick Theater mode oled friendly Firefox Addon
 
 A Firefox addon that automatically swaps the video and chat layout on Kick.com when theater mode is enabled, with a customizable interval that can be changed without reloading.
 
