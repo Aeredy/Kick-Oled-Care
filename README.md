@@ -15,7 +15,7 @@ A Firefox addon that automatically swaps the video and chat layout on Kick.com w
 
 ### 1: Install
 
-1. **Download the XPI file and run it**
+1. **https://addons.mozilla.org/en-US/firefox/addon/kick-oled/**
 2. Done.
 
 ## How to Use
