@@ -1,4 +1,4 @@
-# 🔄 Kick Layout Swapper Firefox Addon
+# Kick Layout Swapper Firefox Addon
 
 A Firefox addon that automatically swaps the video and chat layout on Kick.com when theater mode is enabled, with a customizable interval that can be changed without reloading.
 
@@ -13,45 +13,14 @@ A Firefox addon that automatically swaps the video and chat layout on Kick.com w
 
 ## Installation Instructions
 
-### Method 1: Load as Temporary Addon (Recommended for Testing)
+### 1: Install
 
-1. **Download all files** and create this folder structure:
-   ```
-   kick-layout-swapper/
-   ├── manifest.json
-   ├── content.js
-   ├── popup.html
-   ├── popup.js
-   ├── background.js
-   └── README.md
-   ```
-
-2. **Create addon icons** (optional, but recommended):
-   - Create `icon16.png`, `icon32.png`, `icon48.png`, `icon128.png`
-   - Or remove the icon references from `manifest.json`
-
-3. **Load in Firefox**:
-   - Open Firefox
-   - Type `about:debugging` in address bar
-   - Click "This Firefox" on the left
-   - Click "Load Temporary Add-on"
-   - Navigate to your folder and select `manifest.json`
-
-### Method 2: Package as XPI (For Permanent Installation)
-
-1. **Create a ZIP file** containing all the addon files
-2. **Rename** the `.zip` extension to `.xpi`
-3. **Install** by dragging the `.xpi` file into Firefox
-
-### Method 3: Developer Mode (For Development)
-
-1. Open `about:config` in Firefox
-2. Set `xpinstall.signatures.required` to `false`
-3. Install the unsigned addon
+1. **Download the XPI file and run it**
+2. Done.
 
 ## How to Use
 
-1. **Install the addon** using one of the methods above
+1. **Install the addon** using one of the method above
 2. **Navigate to Kick.com** and go to any stream
 3. **Enable theater mode** (the addon only works in theater mode)
 4. **Click the addon icon** in the toolbar to open settings
