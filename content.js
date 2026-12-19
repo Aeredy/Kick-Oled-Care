@@ -33,6 +33,17 @@
         [data-koc-chat] [data-testid="chat-input"] {
             display: none !important;
         }
+        /* Extra static chat UI in the updated Kick layout.
+           The absolute paths are fallbacks for the two inspected controls;
+           never hide the chat itself, the message list, or their ancestors. */
+        :is([data-koc-chat], [data-koc-chat-pane]) :is(
+            .col-span-full,
+            button[class~="next:flex"],
+            html > body > div:nth-of-type(2) > div:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1),
+            html > body > div:nth-of-type(2) > div:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > button:nth-of-type(1)
+        ):not(#channel-chatroom, #chatroom-messages, :has(#channel-chatroom, #chatroom-messages), #chatroom-messages *) {
+            display: none !important;
+        }
         [data-koc-chat], [data-koc-chat] * {
             scrollbar-width: none !important;
         }
@@ -126,6 +137,7 @@
     }
 
     function resetLayout() {
+        if (layout) layout.chatPane.removeAttribute('data-koc-chat-pane');
         restoreOrder();
         layout = null;
         nextSwap = 0;
@@ -189,6 +201,7 @@
             found.chatPane !== layout.chatPane || found.kind !== layout.kind) {
             resetLayout();
             layout = found;
+            layout.chatPane.setAttribute('data-koc-chat-pane', '');
             toggleSwap();
         } else if (Date.now() >= nextSwap) {
             toggleSwap();
