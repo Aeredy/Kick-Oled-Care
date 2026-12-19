@@ -1,36 +1,41 @@
 {
   "manifest_version": 3,
   "name": "Kick Layout Swapper",
-  "version": "1.2",
+  "version": "1.3",
   "description": "Swap main video area and chat on Kick.com in theater mode with customizable interval",
-  
   "browser_specific_settings": {
     "gecko": {
-      "id": "{60cc0ad7-718b-4612-a624-5ec8216ba7fb}"
+      "id": "{60cc0ad7-718b-4612-a624-5ec8216ba7fb}",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
     }
   },
-
   "permissions": [
     "activeTab",
     "storage"
   ],
-
   "host_permissions": [
     "https://kick.com/*"
   ],
-
   "content_scripts": [
     {
-      "matches": ["https://kick.com/*"],
-      "js": ["content.js"],
+      "matches": [
+        "https://kick.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_end"
     }
   ],
-
   "background": {
-    "scripts": ["background.js"]
+    "scripts": [
+      "background.js"
+    ]
   },
-
   "action": {
     "default_popup": "popup.html",
     "default_title": "Kick Layout Swapper",
@@ -41,13 +46,11 @@
       "128": "icon128.png"
     }
   },
-
   "icons": {
     "16": "icon16.png",
     "32": "icon32.png",
     "48": "icon48.png",
     "128": "icon128.png"
   },
-
   "web_accessible_resources": []
 }
