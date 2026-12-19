@@ -1,211 +1,243 @@
-(function() {
+(() => {
     'use strict';
 
-    let SWAP_INTERVAL_MINUTES = 5;
-    let SWAP_INTERVAL_MS = SWAP_INTERVAL_MINUTES * 60 * 1000;
-    let swapInterval = null;
-    let isCurrentlySwapped = false;
+    // Only stable player/chat hooks are required; their wrappers may change.
+    const PLAYER = '#video-player, #injected-channel-player, [data-testid="video-player"]';
+    const CHAT = '#channel-chatroom';
+    const THEATRE = '[data-theatre="true"], [data-theater="true"], [data-theatre-mode="true"], [data-theater-mode="true"]';
+    const STYLE_ID = 'kick-layout-swapper-addon-styles';
+    if (document.getElementById(STYLE_ID)) return;
+
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = `
+        [data-koc-order="first"] { order: -1 !important; }
+        [data-koc-order="last"] { order: 1 !important; }
+        [data-koc-direction="rtl"] { direction: rtl !important; }
+        [data-koc-direction="ltr"] { direction: ltr !important; }
+
+        [data-koc-chat],
+        [data-koc-chat] #chatroom-messages,
+        [data-koc-chat] .bg-surface-lowest,
+        [data-koc-chat] .bg-surface-bg-lowest,
+        [data-koc-chat] .bg-surface-bg-default,
+        [data-koc-chat] .flex.flex-col.overflow-hidden {
+            background-color: #000 !important;
+        }
+        [data-koc-chat] #chatroom-header,
+        [data-koc-chat] [data-chat-entry="header"],
+        [data-koc-chat] [data-testid="chatroom-header"],
+        [data-koc-chat] #chatroom-footer,
+        [data-koc-chat] [data-testid="chatroom-footer"],
+        [data-koc-chat] #chat-input-wrapper,
+        [data-koc-chat] [data-testid="chat-input"] {
+            display: none !important;
+        }
+        [data-koc-chat], [data-koc-chat] * {
+            scrollbar-width: none !important;
+        }
+        [data-koc-chat]::-webkit-scrollbar,
+        [data-koc-chat] *::-webkit-scrollbar { display: none !important; }
+    `;
+    (document.head || document.documentElement).appendChild(style);
+
+    let intervalMinutes = 5;
+    let layout = null;
+    let styledChat = null;
+    let swapped = false;
     let isTheaterMode = false;
-    let styleElement = null;
+    let nextSwap = 0;
+    let lastUrl = location.href;
+    let settingsRevision = 0;
 
-    function loadSettings() {
-        if (typeof browser !== 'undefined' && browser.storage) {
-            const loadFromStorage = async () => {
-                try {
-                    const items = await browser.storage.sync.get({ swapInterval: 5 });
-                    return items;
-                } catch (syncError) {
-                    try {
-                        const items = await browser.storage.local.get({ swapInterval: 5 });
-                        return items;
-                    } catch (localError) {
-                        return { swapInterval: 5 };
-                    }
-                }
-            };
-            loadFromStorage().then(function(items) {
-                updateSettings(items.swapInterval);
+    function visible(element) {
+        const rect = element.getBoundingClientRect();
+        const css = getComputedStyle(element);
+        return rect.width > 0 && rect.height > 0 &&
+            css.display !== 'none' && css.visibility !== 'hidden';
+    }
+
+    function theatreActive(player, chat) {
+        if (document.fullscreenElement) return false;
+        if (player.closest(THEATRE) || chat.closest(THEATRE)) return true;
+
+        // Some layouts expose the state on the player button instead.
+        const button = document.querySelector(
+            '[data-testid="video-player-theatre-mode"], [data-testid="video-player-theater-mode"]'
+        );
+        if (!button) return false;
+        const label = [button.getAttribute('aria-label'), button.title].join(' ');
+        return button.getAttribute('aria-pressed') === 'true' ||
+            /(?:exit|leave|disable|close)\s+(?:theatre|theater)\s+mode/i.test(label);
+    }
+
+    function branchUnder(element, parent) {
+        while (element && element.parentElement !== parent) element = element.parentElement;
+        return element;
+    }
+
+    function findLayout(player, chat) {
+        // Find the closest shared horizontal flex/grid container, not the
+        // immediate chat parent. Never move React-owned DOM nodes.
+        for (let parent = chat.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+            if (!parent.contains(player)) continue;
+            const videoPane = branchUnder(player, parent);
+            const chatPane = branchUnder(chat, parent);
+            if (!videoPane || !chatPane || videoPane === chatPane) continue;
+
+            const css = getComputedStyle(parent);
+            const flex = /^(inline-)?flex$/.test(css.display) && /^row/.test(css.flexDirection);
+            const grid = /^(inline-)?grid$/.test(css.display);
+            if (!flex && !grid) continue;
+
+            // Do not reorder navigation, channel info or other visible panes.
+            const children = [...parent.children].filter(child => {
+                const childCss = getComputedStyle(child);
+                return childCss.position !== 'absolute' && childCss.position !== 'fixed' && visible(child);
             });
+            if (children.length !== 2 || !children.includes(videoPane) || !children.includes(chatPane)) continue;
+
+            const v = videoPane.getBoundingClientRect();
+            const c = chatPane.getBoundingClientRect();
+            const sideBySide = (v.right <= c.left + 2 || c.right <= v.left + 2) &&
+                Math.min(v.bottom, c.bottom) - Math.max(v.top, c.top) > 0;
+            if (!sideBySide) continue;
+
+            return { parent, videoPane, chatPane, kind: flex ? 'flex' : 'grid' };
         }
+        return null;
     }
 
-    function updateSettings(newInterval) {
-        SWAP_INTERVAL_MINUTES = newInterval;
-        SWAP_INTERVAL_MS = SWAP_INTERVAL_MINUTES * 60 * 1000;
-        if (swapInterval && isTheaterMode) {
-            stopSwapInterval();
-            startSwapInterval();
-        }
-    }
-
-    function checkTheaterMode() {
-        const mainElement = document.querySelector('main[data-theatre-mode-container="true"]');
-        const isTheater = mainElement && mainElement.closest('[data-theatre="true"]') !== null;
-
-        if (isTheater !== isTheaterMode) {
-            isTheaterMode = isTheater;
-            if (isTheaterMode) {
-                startSwapInterval();
-            } else {
-                stopSwapInterval();
-                if (isCurrentlySwapped) {
-                     const chat = document.getElementById('channel-chatroom');
-                     if(chat && chat.parentElement) {
-                         const video = chat.parentElement.querySelector('main');
-                         if(video) {
-                             video.style.order = '';
-                             chat.style.order = '';
-                         }
-                     }
-                    isCurrentlySwapped = false;
-                }
+    function restoreOrder() {
+        if (layout) {
+            for (const element of [layout.parent, layout.videoPane, layout.chatPane]) {
+                element.removeAttribute('data-koc-order');
+                element.removeAttribute('data-koc-direction');
             }
         }
-        return isTheaterMode;
+        swapped = false;
     }
 
-    function createStyleElement() {
-        if (styleElement) {
-            styleElement.remove();
-        }
-        styleElement = document.createElement('style');
-        styleElement.id = 'kick-layout-swapper-addon-styles';
-        
-        styleElement.textContent = `
-            /* --- ELEMENT REMOVAL --- */
-			.min-h-\\[38px\\] {
-                display: none !important;
-            }
-            
-            /* 1. The specific selector you requested */
-            #channel-chatroom > div:nth-child(2) > div:nth-child(1) {
-                display: none !important;
-            }
-
-            /* 2. Hide Footer/Input */
-            #chatroom-footer { 
-                display: none !important; 
-            }
-            
-            /* --- COLORS & LAYOUT --- */
-
-            /* Force Backgrounds to Black */
-            #channel-chatroom,
-            #channel-chatroom .bg-surface-lowest,
-            #channel-chatroom .flex.flex-col.overflow-hidden {
-                background-color: #000000 !important;
-            }
-
-            /* Hide Scrollbars */
-            #channel-chatroom,
-            #channel-chatroom *,
-            #channel-chatroom .overflow-y-auto,
-            #channel-chatroom .overflow-auto {
-                scrollbar-width: none !important;
-                -ms-overflow-style: none !important;
-            }
-            #channel-chatroom::-webkit-scrollbar,
-            #channel-chatroom *::-webkit-scrollbar {
-                display: none !important;
-            }
-        `;
-        document.head.appendChild(styleElement);
+    function setChatStyle(chat) {
+        if (styledChat === chat) return;
+        if (styledChat) styledChat.removeAttribute('data-koc-chat');
+        styledChat = chat;
+        if (chat) chat.setAttribute('data-koc-chat', '');
     }
 
-    function removeStyleElement() {
-        if (styleElement) {
-            styleElement.remove();
-            styleElement = null;
-        }
+    function resetLayout() {
+        restoreOrder();
+        layout = null;
+        nextSwap = 0;
     }
 
-    function performSwap() {
-        const chatDiv = document.getElementById('channel-chatroom');
-        if (!chatDiv) { return false; }
+    function stop() {
+        resetLayout();
+        setChatStyle(null);
+        isTheaterMode = false;
+    }
 
-        const mainContainer = chatDiv.parentElement;
-        if (!mainContainer) { return false; }
-
-        const videoMain = mainContainer.querySelector('main');
-        if (!videoMain) { return false; }
-
-        if (isCurrentlySwapped) {
-            videoMain.style.order = '1';
-            chatDiv.style.order = '2';
+    function toggleSwap() {
+        if (!layout) return;
+        if (swapped) {
+            restoreOrder();
         } else {
-            videoMain.style.order = '2';
-            chatDiv.style.order = '1';
+            const { parent, videoPane, chatPane, kind } = layout;
+            if (kind === 'flex') {
+                const videoOrder = Number(getComputedStyle(videoPane).order);
+                const chatOrder = Number(getComputedStyle(chatPane).order);
+                const videoFirst = videoOrder < chatOrder ||
+                    (videoOrder === chatOrder && [...parent.children].indexOf(videoPane) < [...parent.children].indexOf(chatPane));
+                videoPane.setAttribute('data-koc-order', videoFirst ? 'last' : 'first');
+                chatPane.setAttribute('data-koc-order', videoFirst ? 'first' : 'last');
+            } else {
+                // Mirroring grid tracks also preserves their unequal widths.
+                const direction = getComputedStyle(parent).direction;
+                const videoDirection = getComputedStyle(videoPane).direction;
+                const chatDirection = getComputedStyle(chatPane).direction;
+                parent.setAttribute('data-koc-direction', direction === 'rtl' ? 'ltr' : 'rtl');
+                videoPane.setAttribute('data-koc-direction', videoDirection);
+                chatPane.setAttribute('data-koc-direction', chatDirection);
+            }
+            swapped = true;
+        }
+        nextSwap = Date.now() + intervalMinutes * 60 * 1000;
+    }
+
+    function reconcile() {
+        if (location.href !== lastUrl) {
+            lastUrl = location.href;
+            stop();
         }
 
-        isCurrentlySwapped = !isCurrentlySwapped;
+        const player = [...document.querySelectorAll(PLAYER)].find(visible);
+        const chat = document.querySelector(CHAT);
+        if (!player || !chat || !theatreActive(player, chat)) {
+            stop();
+            return;
+        }
+
+        isTheaterMode = true;
+        setChatStyle(chat);
+        const found = findLayout(player, chat);
+        if (!found) {
+            resetLayout();
+            return;
+        }
+
+        if (!layout || found.parent !== layout.parent || found.videoPane !== layout.videoPane ||
+            found.chatPane !== layout.chatPane || found.kind !== layout.kind) {
+            resetLayout();
+            layout = found;
+            toggleSwap();
+        } else if (Date.now() >= nextSwap) {
+            toggleSwap();
+        }
+    }
+
+    function updateSettings(value) {
+        const minutes = Number(value);
+        if (!Number.isFinite(minutes) || minutes < 0.1 || minutes > 60) return false;
+        if (intervalMinutes !== minutes) {
+            intervalMinutes = minutes;
+            if (layout) nextSwap = Date.now() + minutes * 60 * 1000;
+        }
         return true;
     }
 
-    function startSwapInterval() {
-        if (swapInterval) { clearInterval(swapInterval); }
-        
-        createStyleElement();
-        
-        setTimeout(() => { performSwap(); }, 500);
-
-        swapInterval = setInterval(() => {
-            if (checkTheaterMode()) { performSwap(); }
-        }, SWAP_INTERVAL_MS);
-    }
-
-    function stopSwapInterval() {
-        if (swapInterval) {
-            clearInterval(swapInterval);
-            swapInterval = null;
+    async function loadSettings() {
+        const revision = settingsRevision;
+        let items;
+        try {
+            items = await browser.storage.sync.get({ swapInterval: 5 });
+        } catch {
+            try {
+                items = await browser.storage.local.get({ swapInterval: 5 });
+            } catch {
+                items = { swapInterval: 5 };
+            }
         }
-        removeStyleElement();
+        if (revision === settingsRevision) updateSettings(items.swapInterval);
     }
 
     if (typeof browser !== 'undefined' && browser.runtime) {
-        browser.runtime.onMessage.addListener(function(request, sender, sendResponse) {
+        loadSettings();
+        browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
             if (request.action === 'updateSettings') {
-                updateSettings(request.swapInterval);
-                sendResponse({success: true});
-                return true;
+                settingsRevision++;
+                sendResponse({ success: updateSettings(request.swapInterval) });
             } else if (request.action === 'getTheaterStatus') {
-                checkTheaterMode();
-                const response = {
-                    isTheaterMode: isTheaterMode,
-                    isSwapping: swapInterval !== null,
-                    currentInterval: SWAP_INTERVAL_MINUTES
-                };
-                sendResponse(response);
-                return true;
+                reconcile();
+                sendResponse({ isTheaterMode, isSwapping: layout !== null, currentInterval: intervalMinutes });
             }
-            return true;
         });
     }
 
-    function init() {
-        loadSettings();
-        checkTheaterMode();
-        setInterval(checkTheaterMode, 1000);
-    }
-
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', init);
-    } else {
-        init();
-    }
-
-    let lastUrl = location.href;
-    new MutationObserver(() => {
-        const url = location.href;
-        if (url !== lastUrl) {
-            lastUrl = url;
-            isCurrentlySwapped = false;
-            isTheaterMode = false;
-            stopSwapInterval();
-            setTimeout(init, 1000);
-        }
-    }).observe(document, {subtree: true, childList: true});
-
-    window.addEventListener('beforeunload', () => {
-        stopSwapInterval();
-    });
+    // One bounded polling loop handles SPA navigation, late hydration, theater
+    // transitions and replaced chat/player wrappers without observing chat spam.
+    reconcile();
+    setInterval(reconcile, 500);
+    document.addEventListener('fullscreenchange', reconcile);
+    window.addEventListener('pagehide', stop);
+    window.addEventListener('pageshow', reconcile);
 })();
